@@ -316,7 +316,14 @@ export class SkylightClient {
       return {} as T;
     }
 
-    return response.json() as Promise<T>;
+    // Some successful responses return an empty body — confirmed by direct
+    // testing: DELETE against a chore returns 200 with no body at all.
+    // response.json() throws "Unexpected end of JSON input" on an empty
+    // body, which made deleteChore() report a false failure on every
+    // delete that had actually succeeded. Read as text first so an empty
+    // body resolves to {} instead of throwing.
+    const text = await response.text();
+    return (text ? JSON.parse(text) : {}) as T;
   }
 
   /**

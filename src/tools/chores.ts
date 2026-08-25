@@ -339,8 +339,16 @@ Returns: The updated chore details.`,
         }
 
         if (applyToSeries) {
-          // Extract the base template ID by removing the date suffix
-          const templateId = choreId.split("-").slice(0, -3).join("-") || choreId;
+          // Extract the base template ID by removing the date suffix. Occurrence
+          // ids are either "{templateId}-YYYY-MM-DD" or, for chores with a time
+          // of day, "{templateId}-YYYY-MM-DD-HHMM" — e.g. "100876031-2026-08-25-0600",
+          // confirmed against real chore data. slice(0, -3) only strips the
+          // 3-part date-only suffix; against a time-suffixed id it also cuts off
+          // the year, leaving "100876031-2026" instead of "100876031". Matching
+          // the date suffix explicitly handles both cases, and leaves a bare id
+          // (no recurring suffix at all) unchanged.
+          const templateMatch = choreId.match(/^(\d+)-\d{4}-\d{2}-\d{2}(?:-\d+)?$/);
+          const templateId = templateMatch ? templateMatch[1] : choreId;
 
           const templateUpdates: Parameters<typeof updateChoreTemplate>[1] = {};
           if (summary !== undefined) templateUpdates.summary = summary;
