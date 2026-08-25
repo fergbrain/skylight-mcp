@@ -4,7 +4,6 @@ import type {
   ChoreResponse,
   ChoreResource,
   CategoryResource,
-  UpdateChoreRequest,
 } from "../types.js";
 
 export interface GetChoresOptions {
@@ -104,7 +103,24 @@ export interface UpdateChoreOptions {
 }
 
 /**
- * Update an existing chore
+ * Update a single chore occurrence.
+ *
+ * Uses a flat body, NOT the JSON:API-wrapped shape this previously sent (and
+ * every other update endpoint in this project still uses). Confirmed by
+ * direct testing against a live account: a JSON:API-wrapped PUT
+ * ({ data: { attributes: {...} } }) against a recurring chore returns 200
+ * and echoes the chore back completely unchanged, with no error at all —
+ * every update to a recurring chore through this function was silently
+ * failing.
+ *
+ * The flat body does take effect, but note it will split a recurring
+ * series if choreId is a future-dated occurrence: Skylight creates a new
+ * chore (new id) covering that date onward with the new values, leaving
+ * earlier occurrences on the original series. This is confirmed,
+ * reproducible behavior of the endpoint itself — check the returned
+ * chore's `id` against the one passed in if that matters to your caller.
+ * updateChoreTemplate (used by applyToSeries) is unaffected by this change
+ * and continues to update the whole series without splitting it.
  */
 export async function updateChore(
   choreId: string,
@@ -112,33 +128,17 @@ export async function updateChore(
 ): Promise<ChoreResource> {
   const client = getClient();
 
-  const request: UpdateChoreRequest = {
-    data: {
-      type: "chore",
-      attributes: {},
-    },
-  };
+  const request: Record<string, unknown> = {};
 
-  // Map options to attributes
-  if (options.summary !== undefined) request.data.attributes.summary = options.summary;
-  if (options.start !== undefined) request.data.attributes.start = options.start;
-  if (options.startTime !== undefined) request.data.attributes.start_time = options.startTime;
-  if (options.status !== undefined) request.data.attributes.status = options.status;
-  if (options.recurring !== undefined) request.data.attributes.recurring = options.recurring;
-  if (options.recurrenceSet !== undefined) request.data.attributes.recurrence_set = options.recurrenceSet;
-  if (options.rewardPoints !== undefined) request.data.attributes.reward_points = options.rewardPoints;
-  if (options.emojiIcon !== undefined) request.data.attributes.emoji_icon = options.emojiIcon;
-
-  // Handle category relationship
-  if (options.categoryId !== undefined) {
-    if (options.categoryId === null) {
-      request.data.relationships = { category: { data: null } };
-    } else {
-      request.data.relationships = {
-        category: { data: { type: "category", id: options.categoryId } },
-      };
-    }
-  }
+  if (options.summary !== undefined) request.summary = options.summary;
+  if (options.start !== undefined) request.start = options.start;
+  if (options.startTime !== undefined) request.start_time = options.startTime;
+  if (options.status !== undefined) request.status = options.status;
+  if (options.recurring !== undefined) request.recurring = options.recurring;
+  if (options.recurrenceSet !== undefined) request.recurrence_set = options.recurrenceSet;
+  if (options.rewardPoints !== undefined) request.reward_points = options.rewardPoints;
+  if (options.emojiIcon !== undefined) request.emoji_icon = options.emojiIcon;
+  if (options.categoryId !== undefined) request.category_id = options.categoryId;
 
   const response = await client.request<ChoreResponse>(
     `/api/frames/{frameId}/chores/${choreId}`,
