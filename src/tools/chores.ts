@@ -43,8 +43,15 @@ Returns chores with their assignees, due dates, and completion status.`,
         .optional()
         .default("pending")
         .describe("Filter by completion status"),
+      includeUpForGrabs: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe(
+          "Include unassigned 'up for grabs' chores. Skylight excludes these by default, so this defaults to true here."
+        ),
     },
-    async ({ date, dateEnd, includeLate, assignee, status }) => {
+    async ({ date, dateEnd, includeLate, assignee, status, includeUpForGrabs }) => {
       try {
         const config = getConfig();
         const startDate = date ? parseDate(date, config.timezone) : getTodayDate(config.timezone);
@@ -54,6 +61,7 @@ Returns chores with their assignees, due dates, and completion status.`,
           after: startDate,
           before: endDate,
           includeLate: includeLate ?? true,
+          includeUpForGrabs: includeUpForGrabs ?? true,
         });
 
         let chores = result.chores;
@@ -98,12 +106,15 @@ Returns chores with their assignees, due dates, and completion status.`,
             const parts = [
               `- ${attrs.summary}`,
               `  ID: ${chore.id}`,
+              ...(attrs.emoji_icon ? [`  Icon: ${attrs.emoji_icon}`] : []),
               `  Date: ${formatDateForDisplay(attrs.start)}${attrs.start_time ? ` at ${attrs.start_time}` : ""}`,
               `  Status: ${attrs.status}`,
             ];
 
             if (assigneeName) {
               parts.push(`  Assigned to: ${assigneeName}`);
+            } else if (attrs.up_for_grabs) {
+              parts.push(`  Assigned to: Up for grabs (unclaimed)`);
             }
 
             if (attrs.recurring) {
@@ -164,7 +175,10 @@ The chore will appear on the Skylight display.`,
       assignee: z
         .string()
         .optional()
-        .describe("Family member to assign (e.g., 'Dad', 'Mom', 'Kids')"),
+        .describe(
+          "Family member to assign (e.g., 'Dad', 'Mom', 'Kids'). Omit entirely to create an unassigned " +
+            "'up for grabs' chore that any family member can claim."
+        ),
       recurring: z
         .boolean()
         .optional()
@@ -178,45 +192,51 @@ The chore will appear on the Skylight display.`,
         .number()
         .optional()
         .describe("Reward points for completing this chore"),
+      emojiIcon: z
+        .string()
+        .optional()
+        .describe(
+          "A single emoji to display as the chore's icon (e.g. '🪥'), separate from the summary text. " +
+            "Skylight's own app picks this from a native emoji keyboard, so any standard unicode emoji works."
+        ),
+      routine: z
+        .boolean()
+        .optional()
+        .describe(
+          "Create this as a Routine instead of a regular chore. Routines display grouped by time of day " +
+            "(Morning/Afternoon/Evening) rather than in the flat chore list. When true, recurrencePattern " +
+            "must be an RRULE with exactly one BYHOUR of 6 (Morning), 14 (Afternoon), or 20 (Evening) — " +
+            "e.g. 'RRULE:FREQ=DAILY;BYHOUR=6'. Don't also pass `time` — a routine's time comes entirely " +
+            "from BYHOUR, and the API rejects the request if both are set."
+        ),
     },
-    async ({ summary, date, time, assignee, recurring, recurrencePattern, rewardPoints }) => {
+    async ({ summary, date, time, assignee, recurring, recurrencePattern, rewardPoints, emojiIcon, routine }) => {
       try {
         const config = getConfig();
         const choreDate = date ? parseDate(date, config.timezone) : getTodayDate(config.timezone);
 
-        // Resolve assignee to category ID (required by the API)
-        if (!assignee) {
-          // Fetch and list available categories so the user knows what to pass
-          const { getCategories } = await import("../api/endpoints/categories.js");
-          const categories = await getCategories();
-          const names = categories.map((c) => c.attributes.label ?? c.id).join(", ");
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: `The Skylight API requires a category (family member) for every chore.\nPlease provide an assignee. Available: ${names || "none found — check your frame ID"}`,
-              },
-            ],
-            isError: true,
-          };
+        // No assignee means an unassigned "up for grabs" chore — Skylight
+        // accepts chores with no category at all, it's only required when
+        // assigning to a specific family member.
+        let categoryId: string | undefined;
+        if (assignee) {
+          const category = await findCategoryByName(assignee);
+          if (!category) {
+            const { getCategories } = await import("../api/endpoints/categories.js");
+            const categories = await getCategories();
+            const names = categories.map((c) => c.attributes.label ?? c.id).join(", ");
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: `Could not find a family member named "${assignee}".\nAvailable categories: ${names || "none found"}`,
+                },
+              ],
+              isError: true,
+            };
+          }
+          categoryId = category.id;
         }
-
-        const category = await findCategoryByName(assignee);
-        if (!category) {
-          const { getCategories } = await import("../api/endpoints/categories.js");
-          const categories = await getCategories();
-          const names = categories.map((c) => c.attributes.label ?? c.id).join(", ");
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: `Could not find a family member named "${assignee}".\nAvailable categories: ${names || "none found"}`,
-              },
-            ],
-            isError: true,
-          };
-        }
-        const categoryId = category.id;
 
         // Convert simple recurrence patterns to RRULE
         let recurrenceSet: string | undefined;
@@ -243,6 +263,9 @@ The chore will appear on the Skylight display.`,
           recurring: recurring ?? false,
           recurrenceSet,
           rewardPoints,
+          emojiIcon,
+          routine,
+          upForGrabs: assignee ? undefined : true,
         });
 
         const parts = [
@@ -250,8 +273,14 @@ The chore will appear on the Skylight display.`,
           `Date: ${formatDateForDisplay(chore.attributes.start)}${chore.attributes.start_time ? ` at ${chore.attributes.start_time}` : ""}`,
         ];
 
+        if (chore.attributes.emoji_icon) {
+          parts.push(`Icon: ${chore.attributes.emoji_icon}`);
+        }
+
         if (assignee) {
           parts.push(`Assigned to: ${assignee}`);
+        } else {
+          parts.push(`Assigned to: Up for grabs (unclaimed)`);
         }
 
         if (chore.attributes.recurring) {
@@ -298,6 +327,7 @@ Parameters:
 - date: New due date
 - time: New due time
 - assignee: New family member assignment
+- emojiIcon: New emoji icon for the chore, separate from the summary text
 - applyToSeries: If true, updates the recurring template so all future instances are affected.
   Without this, updating a recurring chore only changes that single instance and splits the series.
 
@@ -310,9 +340,14 @@ Returns: The updated chore details.`,
       time: z.string().nullable().optional().describe("New due time (e.g., '10:00 AM', or null to clear)"),
       assignee: z.string().nullable().optional().describe("New family member assignment (or null to unassign)"),
       rewardPoints: z.number().nullable().optional().describe("New reward points (or null to clear)"),
+      emojiIcon: z
+        .string()
+        .nullable()
+        .optional()
+        .describe("New emoji icon for the chore (e.g. '🪥'), separate from the summary text, or null to clear"),
       applyToSeries: z.boolean().optional().default(false).describe("Apply changes to all future instances of a recurring chore"),
     },
-    async ({ choreId, summary, status, date, time, assignee, rewardPoints, applyToSeries }) => {
+    async ({ choreId, summary, status, date, time, assignee, rewardPoints, emojiIcon, applyToSeries }) => {
       try {
         const config = getConfig();
 
@@ -345,15 +380,17 @@ Returns: The updated chore details.`,
           const templateUpdates: Parameters<typeof updateChoreTemplate>[1] = {};
           if (summary !== undefined) templateUpdates.summary = summary;
           if (rewardPoints !== undefined) templateUpdates.reward_points = rewardPoints;
+          if (emojiIcon !== undefined) templateUpdates.emoji_icon = emojiIcon;
           if (categoryId !== undefined) templateUpdates.category_id = categoryId;
 
           const chore = await updateChoreTemplate(templateId, templateUpdates);
+          const templateIconText = chore.attributes.emoji_icon ? ` [${chore.attributes.emoji_icon}]` : "";
 
           return {
             content: [
               {
                 type: "text" as const,
-                text: `Updated recurring chore template: "${chore.attributes.summary}" (all future instances)`,
+                text: `Updated recurring chore template: "${chore.attributes.summary}"${templateIconText} (all future instances)`,
               },
             ],
           };
@@ -366,16 +403,18 @@ Returns: The updated chore details.`,
         if (date !== undefined) updates.start = parseDate(date, config.timezone);
         if (time !== undefined) updates.startTime = time ? parseTime(time) : null;
         if (rewardPoints !== undefined) updates.rewardPoints = rewardPoints;
+        if (emojiIcon !== undefined) updates.emojiIcon = emojiIcon;
         if (categoryId !== undefined) updates.categoryId = categoryId;
 
         const chore = await updateChore(choreId, updates);
         const statusText = status === "completed" ? " (marked complete)" : status === "pending" ? " (marked pending)" : "";
+        const iconText = chore.attributes.emoji_icon ? ` [${chore.attributes.emoji_icon}]` : "";
 
         return {
           content: [
             {
               type: "text" as const,
-              text: `Updated chore: "${chore.attributes.summary}"${statusText}`,
+              text: `Updated chore: "${chore.attributes.summary}"${iconText}${statusText}`,
             },
           ],
         };
@@ -399,14 +438,24 @@ Use this when:
 
 Parameters:
 - choreId (required): ID of the chore to delete (from get_chores)
+- applyTo: For a RECURRING chore, pass 'all' to delete the entire series — this is currently the
+  only value Skylight's live API accepts. Omit entirely for a non-recurring chore.
 
-Note: This permanently removes the chore. For recurring chores, this may only delete one instance.`,
+Note: This permanently removes the chore(s). Per-occurrence deletion of a recurring chore ('this' /
+'this_and_following') is NOT currently supported — Skylight rejects both with a 400 error
+("you must have a valid value for apply_to") despite them looking like they should work. Passing
+either will fail; use 'all' or don't delete individual occurrences of a recurring chore through
+this tool yet.`,
     {
       choreId: z.string().describe("ID of the chore to delete"),
       applyTo: z
-        .enum(["this", "this_and_following", "all"])
+        .enum(["all"])
         .optional()
-        .describe("For recurring chores: 'this' (just this occurrence), 'this_and_following' (this and future), 'all' (entire series). Defaults to 'this'."),
+        .describe(
+          "For a recurring chore, pass 'all' to delete the entire series — the only value Skylight's " +
+            "live API currently accepts. Omit for a non-recurring chore. Per-occurrence deletion isn't " +
+            "currently supported (Skylight rejects both 'this' and 'this_and_following')."
+        ),
     },
     async ({ choreId, applyTo }) => {
       try {

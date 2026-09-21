@@ -45,6 +45,7 @@ export interface ChoreAttributes {
   emoji_icon: string | null;
   routine: boolean | null;
   position: number | null;
+  up_for_grabs?: boolean | null;
 }
 
 export interface ChoreRelationships {
@@ -206,26 +207,17 @@ export interface CreateTaskBoxItemRequest {
 }
 
 // List request types
+// The Skylight API uses a flat request body for these, not JSON:API format.
 export interface CreateListRequest {
-  data: {
-    type: "list";
-    attributes: {
-      label: string;
-      kind: "shopping" | "to_do";
-      color?: string | null;
-    };
-  };
+  label: string;
+  kind: "shopping" | "to_do";
+  color?: string | null;
 }
 
 export interface UpdateListRequest {
-  data: {
-    type: "list";
-    attributes: Partial<{
-      label: string;
-      kind: "shopping" | "to_do";
-      color: string | null;
-    }>;
-  };
+  label?: string;
+  kind?: "shopping" | "to_do";
+  color?: string | null;
 }
 
 // List item request types

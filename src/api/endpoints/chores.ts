@@ -12,6 +12,11 @@ export interface GetChoresOptions {
   before?: string;
   includeLate?: boolean;
   filterLinkedToProfile?: boolean;
+  /**
+   * Skylight excludes up-for-grabs (unassigned) chores from this endpoint
+   * unless explicitly asked for.
+   */
+  includeUpForGrabs?: boolean;
 }
 
 export interface GetChoresResult {
@@ -28,6 +33,7 @@ export async function getChores(options: GetChoresOptions = {}): Promise<GetChor
     after: options.after,
     before: options.before,
     include_late: options.includeLate,
+    include_up_for_grabs: options.includeUpForGrabs,
   };
 
   if (options.filterLinkedToProfile) {
@@ -55,6 +61,21 @@ export interface CreateChoreOptions {
   categoryId?: string;
   rewardPoints?: number;
   emojiIcon?: string;
+  /**
+   * Marks the chore as a Routine, which displays grouped by time of day
+   * (Morning/Afternoon/Evening) instead of in the flat chore list. Skylight
+   * requires routine chores' recurrence to use exactly one BYHOUR value of
+   * 6, 14, or 20, and rejects the request ("routine must be blank") if
+   * start_time is also present — a routine's time comes entirely from
+   * BYHOUR, so start_time is forced to null whenever this is true.
+   */
+  routine?: boolean;
+  /**
+   * Marks the chore as unassigned/claimable. Skylight's create_multiple
+   * endpoint accepts chores with no category_ids at all — a category is
+   * only required when assigning to a specific family member.
+   */
+  upForGrabs?: boolean;
 }
 
 /**
@@ -67,7 +88,7 @@ export async function createChore(options: CreateChoreOptions): Promise<ChoreRes
   const body: Record<string, unknown> = {
     summary: options.summary,
     start: options.start,
-    start_time: options.startTime ?? null,
+    start_time: options.routine ? null : options.startTime ?? null,
     recurring: options.recurring ?? false,
     reward_points: options.rewardPoints ?? null,
     emoji_icon: options.emojiIcon ?? null,
@@ -80,6 +101,14 @@ export async function createChore(options: CreateChoreOptions): Promise<ChoreRes
 
   if (options.recurrenceSet) {
     body.recurrence_set = [options.recurrenceSet];
+  }
+
+  if (options.routine !== undefined) {
+    body.routine = options.routine;
+  }
+
+  if (options.upForGrabs !== undefined) {
+    body.up_for_grabs = options.upForGrabs;
   }
 
   // create_multiple returns { data: ChoreResource[] }
